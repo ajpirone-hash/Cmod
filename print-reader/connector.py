@@ -8,6 +8,7 @@ import argparse
 import asyncio
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -215,10 +216,17 @@ def main():
     global JOBS
     ap = argparse.ArgumentParser(description="Connects a Claude agent to the print reader.")
     ap.add_argument("--jobs", type=Path, required=True, help="folder with the PDFs; results go in its takeoffs folder")
+    ap.add_argument("--check", action="store_true", help="say whether everything needed is here, then stop")
     a = ap.parse_args()
     JOBS = a.jobs.expanduser().resolve()
     if not JOBS.is_dir():
         sys.exit(f"No such folder: {a.jobs}")
+    if a.check:
+        r = subprocess.run(command("--help"), cwd=HERE, capture_output=True, text=True)
+        if r.returncode or not shutil.which("tesseract"):
+            sys.exit(r.stderr or "tesseract is not installed")
+        print("Print reader is ready.")
+        return
     try:
         mcp.run()
     finally:

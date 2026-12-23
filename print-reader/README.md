@@ -64,11 +64,13 @@ Isometrics are never measured. They are not to scale. Use them for sizes and wha
 It can only use PDFs in the folder you name, and puts its results in a `takeoffs` folder there. It runs on the same computer as the agent.
 The PDFs stay on that computer, but the pictures and text the agent looks at go to Claude, as with anything you show it.
 
-Install the requirements above, then use full paths.
+On Linux:
 
-**Claude Code**
+    ./install.sh ~/takeoff-jobs
 
-    claude mcp add print-reader -- python3 /path/to/print-reader/connector.py --jobs /path/to/jobs
+It installs into its own `.venv` folder, makes the jobs folder, checks that everything works, and prints the line that connects Claude Code. Run that line once.
+
+For anything else, use the full paths it prints: its `.venv/bin/python` where it says `python3` below.
 
 **Claude desktop app**: Settings, Developer, Edit Config, then restart the app
 
