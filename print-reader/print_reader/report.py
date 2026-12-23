@@ -100,7 +100,22 @@ def _sheet(wb, name, head, rows, widths):
     return ws
 
 
-def workbook(sheets, every, path):
+def verticals(given):
+    """Drops and risers from heights somebody entered. A missing height gives no length, never a guess."""
+    out = []
+    for i, v in enumerate(given, 1):
+        if not isinstance(v, dict) or not v.get("what"):
+            raise ValueError(f"vertical number {i} needs a \"what\", such as \"drop to HB-1\"")
+        a, b = v.get("from"), v.get("to")
+        for h in (a, b):
+            if h is not None and (isinstance(h, bool) or not isinstance(h, (int, float))):
+                raise ValueError(f"heights for \"{v['what']}\" must be plain numbers in feet, or null when not known")
+        out.append({"what": v["what"], "system": v.get("system"), "size": v.get("size"), "from": a, "to": b,
+                    "feet": None if a is None or b is None else round(abs(a - b), 2), "source": v.get("source", "")})
+    return out
+
+
+def workbook(sheets, every, path, given=()):
     wb = Workbook()
     wb.remove(wb.active)
     _sheet(wb, "Summary", ["System", "Size", "Feet on plan", "Runs", "Runs with no length", "By sheet (ft)"],
@@ -126,6 +141,10 @@ def workbook(sheets, every, path):
     _sheet(wb, "Risers", ["Sheet", "View", "Callout", "Size", "System", "Height (you fill in)", "On a plan?"],
            [[s["number"], r["view"], r["text"], r["size"], r["system"], None, "yes" if r["plan"] else "no"] for s in sheets for r in s["risers"]],
            [10, 30, 45, 14, 18, 14, 12])
+    if given:
+        _sheet(wb, "Drops and risers", ["What", "System", "Size", "From (ft)", "To (ft)", "Feet", "Where the heights came from"],
+               [[v["what"], v["system"], f'{v["size"]}"' if v["size"] else NL, v["from"], v["to"], "height needed" if v["feet"] is None else v["feet"], v["source"]]
+                for v in verticals(given)], [34, 16, 12, 11, 11, 15, 80])
     _sheet(wb, "Sheets", ["PDF page", "Sheet", "Title", "Type", "Read in detail", "View", "Scale", "Scale check", "Detail", "Notes"],
            [[s["index"] + 1, s["number"], s["title"], s["kind"], "yes" if s["detail"] else "no", v.get("title"), v.get("scale"), v.get("check"),
              v.get("detail"), " ".join(s["notes"])] for s in every for v in (s["views"] or [{}])], [9, 12, 45, 12, 10, 40, 16, 16, 45, 60])
@@ -190,7 +209,7 @@ def markup(pdf, sheets, path):
     return colors
 
 
-def start_here(sheets, every, path, files):
+def start_here(sheets, every, path, files, given=()):
     L = ["# Print reader results", "",
          "Read this first. It is a starting point for a takeoff, not a finished one. Lengths are flat pipe on plans only: no risers, no waste, no fittings.",
          "\"not labeled\" means no clear tag was found. Do not fill those in by guessing.", "", "## Files", ""]
@@ -202,6 +221,9 @@ def start_here(sheets, every, path, files):
     L += ["", "## Pipe on plans", "", "| System | Size | Feet | Runs | By sheet |", "|---|---|---|---|---|"]
     for (a, b), e in summary(sheets):
         L.append(f"| {a} | {b if b.startswith(NL) else b + chr(34)} | {e['feet']:.0f} | {e['runs']} | {_where(e['sheets'], ' ft')} |")
+    if given:
+        L += ["", "## Drops and risers from entered heights", "", "Not included in the plan footage above.", "", "| What | System | Size | Feet |", "|---|---|---|---|"]
+        L += [f"| {v['what']} | {v['system'] or NL} | {v['size'] + chr(34) if v['size'] else NL} | {'height needed' if v['feet'] is None else v['feet']} |" for v in verticals(given)]
     L += ["", "## Counts from tags on plans", "", "| Tag | Size | Count | By sheet |", "|---|---|---|---|"]
     for (n, z), e in counts(sheets):
         if e["plan"]:

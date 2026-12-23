@@ -70,3 +70,18 @@ def test_bad_files_get_plain_words(tmp_path):
     with pytest.raises(SystemExit) as e:
         main([str(plan(tmp_path / "a.pdf")), "-o", str(tmp_path / "o"), "--sheets", "P-999"])
     assert "P-999" in str(e.value)
+
+
+def test_drops_need_real_heights(tmp_path):
+    p = plan(tmp_path / "job.pdf")
+    st = {"verticals": [{"what": "drop to hydrant", "system": "Cold water", "size": "3/4", "from": 52, "to": 44},
+                        {"what": "vent through roof", "system": "Vent", "size": "4", "from": 42, "to": None}]}
+    (tmp_path / "s.json").write_text(json.dumps(st))
+    main([str(p), "-o", str(tmp_path / "out"), "--no-tiles", "--settings", str(tmp_path / "s.json")])
+    rows = list(openpyxl.load_workbook(tmp_path / "out/takeoff.xlsx")["Drops and risers"].iter_rows(min_row=2, values_only=True))
+    assert [r[5] for r in rows] == [8, "height needed"]
+    assert json.loads((tmp_path / "out/settings.json").read_text())["verticals"] == st["verticals"]
+    st["verticals"][0]["from"] = "52 ft"
+    (tmp_path / "s.json").write_text(json.dumps(st))
+    with pytest.raises(SystemExit, match="plain numbers"):
+        main([str(p), "-o", str(tmp_path / "out2"), "--settings", str(tmp_path / "s.json")])

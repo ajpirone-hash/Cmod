@@ -50,6 +50,9 @@ Edit `settings.json` in the output folder, then run again with `--settings that-
 | `line_systems` | `{"no layer \| 1.2 pt \| #00ff00": "Sanitary waste"}` | Line type or color shows the system |
 | `systems` | `{"Medical air": ["MA"]}` | Abbreviations it does not know |
 | `symbols` | `{"floor drain": {"tile": "P-101_r1c2.png", "box": [410, 220, 470, 280]}}` | Count every copy of a symbol. `box` is left, top, right, bottom in pixels on that tile |
+| `verticals` | `[{"what": "drop to HB-1", "system": "Cold water", "size": "3/4", "from": 52, "to": 44, "source": "P-1.0, schedule"}]` | Drops and risers. Heights in feet, all from the same zero. Leave a height `null` if you do not have it and it stays "height needed" |
+
+Isometrics are never measured. They are not to scale. Use them for sizes and what connects to what, and enter real heights here.
 
 ## Tests
 

@@ -13,7 +13,7 @@ import pymupdf
 
 from . import page as P, report, sheet as S, takeoff, words as W
 
-STARTER = {"scales": {}, "pipe_lines": [], "ignore_lines": [], "line_systems": {}, "systems": {}, "symbols": {}}
+STARTER = {"verticals": [], "scales": {}, "pipe_lines": [], "ignore_lines": [], "line_systems": {}, "systems": {}, "symbols": {}}
 
 
 def label(args):
@@ -61,6 +61,10 @@ def main(argv=None):
         bad = set(settings) - set(STARTER)
         if bad:
             sys.exit(f"settings.json has names this tool does not know: {', '.join(sorted(bad))}")
+        try:
+            report.verticals(settings["verticals"])
+        except ValueError as e:
+            sys.exit(f"settings.json: {e}")
         for n, w in settings["symbols"].items():
             w["image"] = str((a.settings.parent / "tiles" / w["tile"]).resolve())
     try:
@@ -98,7 +102,7 @@ def main(argv=None):
             print(f"  {r['number']}: {len(r['runs'])} pipe runs, {len(r['items'])} tags, {len(r['tables'])} schedules, {r['seconds']} s", flush=True)
     full = {s["index"]: s for s in sheets}
     every = [full.get(s["index"], s) for s in every]
-    report.workbook(sheets, every, out / "takeoff.xlsx")
+    report.workbook(sheets, every, out / "takeoff.xlsx", settings["verticals"])
     colors = report.markup(a.pdf, sheets, out / "marked-up.pdf")
     keep = {k: v for k, v in settings.items()}
     keep["symbols"] = {n: {k: v for k, v in w.items() if k != "image"} for n, w in settings["symbols"].items()}
@@ -109,7 +113,7 @@ def main(argv=None):
              ("tiles/", "zoomed-in pictures of each sheet, named sheet_row_column"),
              ("data.json", "everything above with positions, for programs"),
              ("settings.json", "corrections; edit and run again with --settings")]
-    report.start_here(sheets, every, out / "START_HERE.md", files)
+    report.start_here(sheets, every, out / "START_HERE.md", files, settings["verticals"])
     report.data(sheets, every, out / "data.json")
     print(f"Done in {time.time() - t0:.0f} s. Open {out / 'START_HERE.md'}")
 
