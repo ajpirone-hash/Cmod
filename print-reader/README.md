@@ -93,6 +93,21 @@ options = ClaudeAgentOptions(
 
 Then give the agent the coordinator's task in plain words: a job id, the PDF, what to take off, and the material list if there is one.
 
+**Claude app on Windows, print reader on the Linux computer**
+
+Both computers must be on the same network or VPN. Nothing is put on the internet.
+
+1. On the Linux computer, run `./install.sh`, then `sudo apt-get install -y openssh-server` so it accepts logins.
+2. Copy `windows-setup.ps1` to the Windows computer. In PowerShell, in the folder it is in:
+
+       powershell -ExecutionPolicy Bypass -File .\windows-setup.ps1 -Linux name@address
+
+   `install.sh` prints the name and address. It asks for the Linux password once, then makes a key so it is not needed again.
+3. Close the Claude app completely, from the system tray too, and open it again.
+
+To send prints: right-click the PDFs, **Send to**, **Takeoff**. (On Windows 11, **Show more options** first.) Then tell Claude the file name and what to take off.
+Attaching a PDF to a Claude chat does not send it to the print reader. A print with a name that is already there is saved under a new name, never over the old one.
+
 An agent that runs on Claude's servers (claude.ai or Managed Agents) cannot start a program on your computer. It would need this hosted at a web address with a login, which is not built.
 
 ## Tests
