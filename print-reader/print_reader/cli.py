@@ -30,7 +30,7 @@ def label(args):
             num, nt = S.number(page)
         except Exception:
             pass
-    return {"index": i, "number": num or f"page {i + 1}", "title": (ttl := S.title(page, num, nt)), "kind": "scan" if picture else "linework",
+    return {"index": i, "w": round(pg.rect.width, 1), "h": round(pg.rect.height, 1), "number": num or f"page {i + 1}", "title": (ttl := S.title(page, num, nt)), "kind": "scan" if picture else "linework",
             "views": [{"title": v.title, "scale": W.scale_name(v.scale), "check": "not read", "detail": "", "measure": False} for v in S.views(page, ttl, num)],
             "notes": [], "detail": False,
             "plumbing": not texts or any(re.search(r"PLUMB|SANITARY|\bWASTE\b|DOMESTIC|WATER CLOSET|\bGAS\b", t.t, re.I) for t in page.texts)}
@@ -98,6 +98,9 @@ def main(argv=None):
         sheets = []
         for r in ex.map(run, jobs):
             r["detail"] = True
+            if dup:                           # two sheets share a number: keep their pipe apart
+                for q in r["runs"]:
+                    q["id"] = f"p{r['index'] + 1}_{q['id']}"
             sheets.append(r)
             print(f"  {r['number']}: {len(r['runs'])} pipe runs, {len(r['items'])} tags, {len(r['tables'])} schedules, {r['seconds']} s", flush=True)
     full = {s["index"]: s for s in sheets}

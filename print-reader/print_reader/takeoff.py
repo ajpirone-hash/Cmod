@@ -441,7 +441,8 @@ def read(path, index, opts):
                     r["notes"] = r["notes"].replace("Tag says", "Tag not used: it says")
                     r["size"], r["size_src"] = None, "conflict"
                 r["proven"] = True
-        out["views"].append({"title": v.title, "scale": W.scale_name(v.scale), "check": c[0], "detail": c[1], "measure": bool(v.measure and v.scale)})
+        out["views"].append({"title": v.title, "scale": W.scale_name(v.scale), "check": c[0], "detail": c[1], "measure": bool(v.measure and v.scale),
+                             "feet_per_inch": v.scale or None, "at": [round(v.x, 1), round(v.y, 1)]})
         if c[0] == "MISMATCH":
             out["questions"].append(f"Scale problem in \"{v.title}\": {c[1]} Do not use these lengths until it is settled.")
         elif c[0] in ("could not check", "weak check") and v.measure and out["runs"]:

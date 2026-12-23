@@ -54,6 +54,10 @@ Edit `settings.json` in the output folder, then run again with `--settings that-
 
 Isometrics are never measured. They are not to scale. Use them for sizes and what connects to what, and enter real heights here.
 
+## Giving it to another AI
+
+`python3 -m print_reader.agent` takes a task file and returns one checked `result.json`. Point the AI at [AGENT.md](AGENT.md); it needs nothing else.
+
 ## Tests
 
     python3 -m pytest tests
