@@ -122,6 +122,17 @@ def test_answers_come_back_in_the_task(job):
     assert (again["for"], again["answer"]) == ("answered", "The north one")
 
 
+def test_a_counting_task_can_be_finished(job):
+    tmp, task, finish, _ = job
+    t = json.loads((tmp / "out/task.json").read_text())
+    t.update(only="counts", material_list=[m for m in t["material_list"] if m["line"] == "2"])
+    (tmp / "out/task.json").write_text(json.dumps(t))
+    here = {"item": "toilet", "line": 2, "sheet": 1, "box": [440, 1180, 900, 1210]}
+    assert finish()["status"] == "needs_review"                                                  # not until its line is counted
+    r = finish(counts=[{**here, "qty": 2, "basis": "seen"}, {**here, "qty": 1, "basis": "assumed", "why": "half hidden"}])
+    assert r["status"] == "complete" and (r["compared"][0]["prints"], r["compared"][0]["assumed"]) == (3, 1)
+
+
 def test_look_and_bad_tasks(job):
     tmp, _, _, capsys = job
     code, said = go(capsys, "look", tmp / "out", 1, 440, 1180, 900, 1210)

@@ -58,6 +58,41 @@ Isometrics are never measured. They are not to scale. Use them for sizes and wha
 
 `python3 -m print_reader.agent` takes a task file and returns one checked `result.json`. Point the AI at [AGENT.md](AGENT.md); it needs nothing else.
 
+## Connecting a Claude agent
+
+`connector.py` gives a Claude agent the print reader as tools (it is an MCP server). The agent needs no shell and no file access.
+It can only use PDFs in the folder you name, and puts its results in a `takeoffs` folder there. It runs on the same computer as the agent.
+The PDFs stay on that computer, but the pictures and text the agent looks at go to Claude, as with anything you show it.
+
+Install the requirements above, then use full paths.
+
+**Claude Code**
+
+    claude mcp add print-reader -- python3 /path/to/print-reader/connector.py --jobs /path/to/jobs
+
+**Claude desktop app**: Settings, Developer, Edit Config, then restart the app
+
+```json
+{"mcpServers": {"print-reader": {"command": "python3", "args": ["/path/to/print-reader/connector.py", "--jobs", "/path/to/jobs"]}}}
+```
+
+**Your own agent (Claude Agent SDK, Python)**
+
+```python
+from claude_agent_sdk import ClaudeAgentOptions, query
+
+options = ClaudeAgentOptions(
+    mcp_servers={"print-reader": {"command": "python3", "args": ["/path/to/print-reader/connector.py", "--jobs", "/path/to/jobs"]}},
+    tools=[],                                   # no shell, no files: only the print reader
+    allowed_tools=["mcp__print-reader"],
+)
+# async for message in query(prompt="Job id job-12, plans.pdf. Count the ball valves on P-501 ...", options=options): ...
+```
+
+Then give the agent the coordinator's task in plain words: a job id, the PDF, what to take off, and the material list if there is one.
+
+An agent that runs on Claude's servers (claude.ai or Managed Agents) cannot start a program on your computer. It would need this hosted at a web address with a login, which is not built.
+
 ## Tests
 
     python3 -m pytest tests

@@ -18,7 +18,7 @@ import pymupdf
 from . import cli, report, sheet as S
 from .words import inches
 
-TASK = {"id", "pdf", "request", "sheets", "settings", "material_list", "answers", "out"}
+TASK = {"id", "pdf", "request", "sheets", "settings", "material_list", "answers", "out", "only"}
 FINDINGS = {"counts", "sizes", "traces", "skip", "verticals", "settled", "ask", "cannot_check"}
 MAX_PIXELS = 1568
 
@@ -74,6 +74,10 @@ def read_task(path):
     for k, kind in (("sheets", list), ("material_list", list), ("answers", dict), ("settings", dict)):
         if not isinstance(t.setdefault(k, kind()), kind):
             raise Bad(f"task \"{k}\" must be a {'list' if kind is list else 'JSON object'}")
+    if t.setdefault("only", None) not in (None, "counts"):
+        raise Bad("task \"only\" can be \"counts\", or left out")
+    if t["only"] and any(isinstance(m, dict) and m.get("unit") == "ft" for m in t["material_list"]):
+        raise Bad("This task is only counts, but the material list has lines in ft")
     seen = set()
     for i, m in enumerate(t["material_list"], 1):
         if not isinstance(m, dict) or not m.get("item") or m.get("line") is None or not _num(m.get("qty")) or m.get("unit") not in ("ea", "ft"):
@@ -376,6 +380,10 @@ def build(out, f):
                 raise Bad(f"cannot_check: there is no line {n} on the material list")
             cannot[str(n)] = e["why"]
     compared = compare(listed.values(), pipe, seen, missing, cannot)
+    if t.get("only") == "counts":             # nobody asked about pipe, so pipe cannot hold the task open
+        for q in Q:
+            if q["for"] == "agent":
+                q["for"] = "outside the task"
     result = {"task": t["id"], "status": "", "pipe": table, "counts": seen,
               "tags_on_plans": [{"tag": n, "size": z or None, "qty": e["plan"], "by_sheet": e["sheets"]} for (n, z), e in report.counts(d["sheets"]) if e["plan"]],
               "unsized": unsized,
@@ -415,7 +423,7 @@ def compare(listed, pipe, seen, missing, cannot):
         if not mine and m["line"] in cannot:
             r["result"], r["note"] = "cannot check", cannot[m["line"]]
         if mine and not wait:
-            r["assumed"] = any(p.get("size_from") == "assumed" or p.get("basis") == "assumed" for p in mine)
+            r["assumed"] = round(sum((p["qty"] if m["unit"] == "ea" else p["feet"]) for p in mine if "assumed" in (p.get("size_from"), p.get("basis"))), 1)
             r["result"] = "short" if m["qty"] < got else "match" if m["qty"] == got else "over"
         out.append(r)
     return out
