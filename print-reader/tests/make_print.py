@@ -105,3 +105,60 @@ def scan_of(src, path, dpi=200, tilt=0.0):
         pg.insert_image(pg.rect, pixmap=pix)
     out.save(path)
     return path
+
+
+def shaded(path):
+    """A sheet whose pipe is a colored picture of a 3D model, with tags on ovals drawn round the pipe. 1/4" = 1'-0"."""
+    import cv2
+    import numpy as np
+    doc = pymupdf.open()
+    pg = doc.new_page(width=36 * 72, height=24 * 72)
+    k, ft = 150 / 72, 18
+    pic = np.full((int(24 * 150), int(36 * 150), 3), 255, np.uint8)
+    pts = lambda *v: [(int(round(x * k)), int(round(y * k))) for x, y in zip(v[::2], v[1::2])]
+
+    def band(x0, y0, x1, y1, od, c, pale=False):
+        a, b = pts(x0, y0, x1, y1)
+        w = max(3, int(round(od / 12 * ft * k)))
+        if not pale:
+            cv2.line(pic, a, b, (110, 110, 110), w + 2, cv2.LINE_8)
+        cv2.line(pic, a, b, tuple(int(255 - (255 - v) * .35) for v in c) if pale else c, w, cv2.LINE_8)
+
+    green, purple = (40, 180, 10), (90, 0, 190)
+    band(500, 300, 500, 300 + 40 * ft, 6.6, green)                # 40 ft gravity sewer
+    band(700, 900, 700 + 50 * ft, 900, 2.4, green)                # 50 ft force main, same color
+    band(800, 400, 800 + 30 * ft, 400, 2.4, purple)               # 30 ft water, tagged
+    band(800, 600, 800 + 20 * ft, 600, 1.05, purple)              # 20 ft smaller water, no tag
+    band(1500, 300, 1500, 300 + 30 * ft, 4.5, green, pale=True)   # shown for reference only
+    cv2.circle(pic, pts(1800, 500)[0], 40, (180, 180, 0), -1)     # a fixture
+    pg.insert_image(pg.rect, stream=cv2.imencode(".png", pic[..., ::-1])[1].tobytes())
+    sh = pg.new_shape()
+
+    def line(*v, w=.7):
+        sh.draw_line(v[:2], v[2:])
+        sh.finish(width=w, color=(0, 0, 0), closePath=False)
+
+    for i in range(4200):                                         # ordinary fine linework elsewhere on the sheet
+        x, y = 1900 + (i % 70) * 5, 700 + (i // 70) * 5
+        line(x, y, x + 2, y + 1, w=.3)
+    for x, y, s, side in ((500, 500, '6" SAN @ 1/8"/FT', 1), (1200, 900, '2" SAN-FM (HDPE)', 0), (1000, 400, '2" CW (POTABLE) WATER SERVICE', 0)):
+        if side:
+            sh.draw_oval(pymupdf.Rect(x - 11, y - 3, x + 11, y + 3))
+            sh.finish(width=.9, color=(0, 0, 0))
+            line(x + 11, y, x + 21, y), pg.insert_text((x + 23, y + 3), s, fontsize=9)
+        else:
+            sh.draw_oval(pymupdf.Rect(x - 3, y - 9, x + 3, y + 9))
+            sh.finish(width=.9, color=(0, 0, 0))
+            line(x, y + 9, x, y + 26), line(x, y + 26, x + 10, y + 26), pg.insert_text((x + 12, y + 29), s, fontsize=9)
+    x = 500
+    for n in (10, 15, 20):                                        # dimensions end to end; the lines stop at the arrowheads
+        line(x, 1290, x, 1310), line(x + n * ft, 1290, x + n * ft, 1310), line(x + 6, 1300, x + n * ft - 6, 1300)
+        pg.insert_text((x + n * ft / 2 - 10, 1297), f"{n}'-0\"", fontsize=9)
+        x += n * ft
+    pg.insert_text((900, 1500), "PLAN - BELOW GRADE", fontsize=16)
+    pg.insert_text((900, 1520), "SCALE: 4\"=1'-0\"", fontsize=9)   # the way OCR reads a small stacked 1/4
+    pg.insert_text((2340, 1660), "P-1.0", fontsize=34)
+    sh.commit()
+    doc.set_page_labels([{"startpage": 0, "prefix": "50-P-1.0", "style": "", "firstpagenum": 1}])
+    doc.save(path)
+    return path

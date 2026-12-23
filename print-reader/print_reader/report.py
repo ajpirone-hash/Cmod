@@ -16,7 +16,7 @@ NL = "not labeled"
 
 
 def _size_key(s):
-    return inches(s) if s and s != NL else 999
+    return inches(s) if s and not s.startswith(NL) else 999
 
 
 def summary(sheets):
@@ -26,7 +26,7 @@ def summary(sheets):
         for r in s["runs"]:
             if not r["confirmed"]:
                 continue
-            k = ((r["system"] or NL) + (" (scan, check by hand)" if s["kind"] == "scan" else ""), r["size"] or NL)
+            k = ((r["system"] or NL) + (" (existing)" if "xisting" in r["notes"] else "") + (" (scan, check by hand)" if s["kind"] == "scan" else ""), r["size"] or (f"{NL}, drawn like {r['drawn']}\"" if r["drawn"] and r.get("proven") else f"{NL}, joined to {r['joined']}\"" if r.get("joined") else NL))
             e = tot.setdefault(k, {"feet": 0.0, "runs": 0, "no_len": 0, "sheets": {}})
             e["runs"] += 1
             if r["feet"] is None:
@@ -90,7 +90,7 @@ def _sheet(wb, name, head, rows, widths):
     for row in ws.iter_rows(min_row=2):
         for c in row:
             c.alignment = Alignment(wrap_text=True, vertical="top")
-            if c.value == NL:
+            if str(c.value).startswith(NL):
                 c.fill = PatternFill("solid", fgColor="FFE0F5")
             elif c.value == "MISMATCH":
                 c.fill = PatternFill("solid", fgColor="FF9999")
@@ -104,7 +104,7 @@ def workbook(sheets, every, path):
     wb = Workbook()
     wb.remove(wb.active)
     _sheet(wb, "Summary", ["System", "Size", "Feet on plan", "Runs", "Runs with no length", "By sheet (ft)"],
-           [[a, b if b == NL else f'{b}"', round(e["feet"], 1), e["runs"], e["no_len"] or None, _where(e["sheets"])] for (a, b), e in summary(sheets)],
+           [[a, b if b.startswith(NL) else f'{b}"', round(e["feet"], 1), e["runs"], e["no_len"] or None, _where(e["sheets"])] for (a, b), e in summary(sheets)],
            [22, 14, 14, 8, 12, 70])
     _sheet(wb, "Questions", ["Sheet", "Question", "Your answer"], [[a, b, None] for a, b in questions(sheets)], [12, 100, 40])
     _sheet(wb, "Counts", ["Tag", "Size", "Count on plans", "Also on risers/details", "By sheet", "Check"],
@@ -201,7 +201,7 @@ def start_here(sheets, every, path, files):
         L.append(f"| {s['index'] + 1} | {s['number']} | {s['title']} | {s['kind']} | {'yes' if s['detail'] else 'no'} | {v} |".replace("\n", " "))
     L += ["", "## Pipe on plans", "", "| System | Size | Feet | Runs | By sheet |", "|---|---|---|---|---|"]
     for (a, b), e in summary(sheets):
-        L.append(f"| {a} | {b if b == NL else b + chr(34)} | {e['feet']:.0f} | {e['runs']} | {_where(e['sheets'], ' ft')} |")
+        L.append(f"| {a} | {b if b.startswith(NL) else b + chr(34)} | {e['feet']:.0f} | {e['runs']} | {_where(e['sheets'], ' ft')} |")
     L += ["", "## Counts from tags on plans", "", "| Tag | Size | Count | By sheet |", "|---|---|---|---|"]
     for (n, z), e in counts(sheets):
         if e["plan"]:

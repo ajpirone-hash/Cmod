@@ -24,6 +24,24 @@ def test_scales(s, f):
     assert got is None if f is None else got == pytest.approx(f)
 
 
+@pytest.mark.parametrize("s,size,system", [
+    ('4" SAN @ 1/8"/FT', "4", "Sanitary waste"), ('6" CW (HDPE WATER SERVICE)', "6", "Cold water"), ('- 2" SAN-FM (HDPE)', "2", "Pumped discharge"),
+    ('|" CW', "1", "Cold water"), ('4" SAN DOWN FROM 50-WC-1', "4", "Sanitary waste")])
+def test_tags_with_slope_material_or_target(s, size, system):
+    g = W.pipe_tag(s)
+    assert (g["size"], g["system"]) == (size, system)
+
+
+def test_pieces_of_dimensions_are_not_tags():
+    assert W.pipe_tag("|'-4\"") is None and W.pipe_tag("(-1'-6\")") is None
+
+
+def test_written_lengths_and_lost_fractions():
+    assert W.written_length("(APPROX. 880 LF)") == 880 and W.written_length("1,125 LF") == 1125 and W.written_length("880 PSI") is None
+    assert W.scale_of("SCALE: 4\"=1'-0\"") == 4 and W.scale_lost_fraction("SCALE: 4\"=1'-0\"") and not W.scale_lost_fraction("1/4\"=1'-0\"")
+    assert W.scale_unread("SCALE: %\"=1'-0\"") and not W.scale_unread("SCALE: 1/4\"=1'-0\"")
+
+
 def test_dimensions():
     assert W.dimension("12'-6\"") == 12.5
     assert W.dimension("12'-6 1/2\"") == pytest.approx(12.5417, abs=1e-3)

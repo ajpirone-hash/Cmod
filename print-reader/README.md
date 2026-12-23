@@ -33,7 +33,11 @@ By default it reads the P sheets in detail. `--sheets P-101,P-102` picks sheets,
 - Isometrics, risers and details are not measured. Enlarged plans are, and usually repeat pipe that is on the main plan. Count it once.
 - Counts are tags, not fixtures. Some sets put two tags on one fixture. Do not add those together.
 - **Scans are weak.** On a busy scanned sheet it misses most sizes and can get some wrong. Scan footage is listed separately. Ask for the PDF made straight from the design software.
-- Results have not yet been compared with a finished takeoff on a real job.
+- **Colored 3D-model prints** (pipe shown as solid green or purple bands) are traced from the picture. "Drawn like 2"" means the pipe has the same
+  drawn width as pipe tagged 2" on that sheet. It is a hint, not a tag. Where hot sits right under cold, the plan shows one line and so does the reader.
+- An overall site plan, a floor plan and its match-line neighbor can show the same pipe. Feet are listed by sheet so you can count it once.
+- If the prints write a length ("APPROX. 880 LF"), it is in the questions. Check the measured feet against it.
+- Compared with one finished takeoff so far, a small job. Long mains were close. Small copper sizes were mostly not read. Do not price from it alone.
 
 ## Fixing what it got wrong
 
@@ -51,4 +55,4 @@ Edit `settings.json` in the output folder, then run again with `--settings that-
 
     python3 -m pytest tests
 
-These draw small prints with known lengths, sizes and counts, then check the reader gets them right: linework, sideways sheets, crooked scans and wrong scales.
+These draw small prints with known lengths, sizes and counts, then check the reader gets them right: linework, sideways sheets, crooked scans and wrong scales, and pipe drawn as a colored model picture.

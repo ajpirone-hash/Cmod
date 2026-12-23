@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pymupdf
 import pytest
-from make_print import plan, scan_of
+from make_print import plan, scan_of, shaded
 
 from print_reader import takeoff
 from print_reader.cli import main
@@ -134,3 +134,17 @@ def test_room_numbers_do_not_make_views(tmp_path):
     doc[0].insert_text((560, 760), "A115", fontsize=9), doc[0].insert_text((590, 760), "STORAGE ROOM", fontsize=16)
     doc.save(tmp_path / "b.pdf")
     right(read(tmp_path / "b.pdf", tmp_path), 0.6)
+
+
+def test_pipe_in_a_shaded_model_picture(tmp_path):
+    s = read(shaded(tmp_path / "a.pdf"), tmp_path)
+    assert s["number"] == "50-P-1.0"                             # the area number keeps sheets apart
+    assert (s["views"][0]["scale"], s["views"][0]["check"]) == ('1/4" = 1\'-0"', "checks out")
+    f = feet(s)
+    assert f[("Sanitary waste", "6")] == pytest.approx(40, abs=0.7)
+    assert f[("Pumped discharge", "2")] == pytest.approx(50, abs=0.7)
+    assert f[("Cold water", "2")] == pytest.approx(30, abs=0.7)
+    # the untagged small line is measured, but gets no size from its width; pale pipe and the fixture are left out
+    assert sum(v for (_, z), v in f.items() if not z) == pytest.approx(20, abs=0.7)
+    assert all(r["drawn"] is None for r in s["runs"] if not r["size"])
+    assert set(z for _, z in f) == {"6", "2", None}

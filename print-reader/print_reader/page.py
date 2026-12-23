@@ -47,6 +47,7 @@ class Page:
     notes: list = field(default_factory=list)
     label: str = ""
     skew: float = 0.0                     # degrees; everything here is on the levelled sheet
+    solid: list = field(default_factory=list)      # pipe drawn as coloured bands, see shaded_pipe
     base: object = None                   # the levelled page, when the scan was crooked
 
     def back(self, x, y):
@@ -299,7 +300,7 @@ def scan_lines(page, dpi=200):
     return f[:, :4] * k, sid, names
 
 
-TEXT_LAYER = re.compile(r"TEXT|ANNO|NOTE|TITL|TTLB|LEGN|SYM", re.I)
+TEXT_LAYER = re.compile(r"TEXT|ANNO|NOTE|TIT|TTLB|LEGN|SYM|DIMS?\b|DIMENS", re.I)
 
 
 PEN = 4          # stroke width used when redrawing letters for OCR, pixels
@@ -333,11 +334,33 @@ def _lettering(page, scan, dpi):
         ok = np.isin(sid, dark) & (n < 14)
     # underlines and box edges are longer than any letter stroke
     flat = (np.abs(segs[:, 0] - segs[:, 2]) < 0.3) | (np.abs(segs[:, 1] - segs[:, 3]) < 0.3)
-    ok &= ~(flat & (n > 14))
+    heavy = np.array([s[1] > 1.6 for s in styles] or [False])[sid]       # view titles are lettered big with a fat pen
+    ok &= ~(flat & (n > np.where(heavy, 20, 14)))
     for i in np.unique(sid[ok]):
         px = np.round(segs[ok & (sid == i)] * k).astype(np.int32).reshape(-1, 2, 2)
         cv2.polylines(img, list(px), False, 255, PEN)
     return img
+
+
+def _without_leader(crop):
+    """Columns of a row of letters, less the bit of leader line that touches either end."""
+    h, w = crop.shape
+    n, _, st, _ = cv2.connectedComponentsWithStats(crop, connectivity=8)
+    a, b = 0, w
+    tall = np.median(st[1:, 3][st[1:, 3] > 0.25 * h]) if (st[1:, 3] > 0.25 * h).any() else h
+    for x, y, cw, ch, _area in st[1:]:
+        if n > 5 and ch > 1.6 * tall and cw > 1.6 * tall:            # keynote diamond or bubble after the words
+            if x > 0.6 * w:
+                b = min(b, x - 1)
+            elif x + cw < 0.4 * w:
+                a = max(a, x + cw + 1)
+            continue
+        if n > 2 and ch <= max(6, 0.2 * h) and cw >= 0.5 * h and 0.25 * h < y + ch / 2 < 0.75 * h:
+            if x <= 2:
+                a = max(a, x + cw + 1)
+            elif x + cw >= w - 2:
+                b = min(b, x - 1)
+    return a, b
 
 
 def ocr_texts(page, scan, dpi=300, threads=2, title_only=False):
@@ -357,6 +380,7 @@ def ocr_texts(page, scan, dpi=300, threads=2, title_only=False):
     big = np.maximum(st[:, 2], st[:, 3])
     ok = (big >= 1.2 / k) & (big <= 60 / k)
     ok &= ~((big > 22 / k) & (st[:, 4] < 0.13 * st[:, 2] * st[:, 3]))      # leaders, boxes, arcs
+    ok &= ~((st[:, 2] > 22 / k) & (st[:, 3] > 11 / k) & (st[:, 4] < 0.22 * st[:, 2] * st[:, 3]))      # keynote diamonds
     ok[0] = False
     ink = (ok[lab] * 255).astype(np.uint8)
     rows = []                                    # (rot, x, y, w, h, crop)
@@ -367,7 +391,23 @@ def ocr_texts(page, scan, dpi=300, threads=2, title_only=False):
         for x, y, w, h, area in st[1:]:
             if 4.2 / k <= h <= 60 / k and w >= 0.35 * h and area > 30:
                 if w > 1.2 * h or w > 5 / k:
-                    rows.append((rot, x, y, w, h, img[y:y + h, x:x + w]))
+                    crop = img[y:y + h, x:x + w]
+                    a, b = _without_leader(crop)
+                    ys = np.flatnonzero(crop[:, a:b].any(1)) if b - a > 0.35 * h else ()
+                    if len(ys) and (a, b) != (0, w):
+                        y, h, crop = y + ys[0], ys[-1] - ys[0] + 1, crop[ys[0]:ys[-1] + 1]
+                    if len(ys) and h >= 4.2 / k:
+                        rows.append((rot, x + a, y, b - a, h, crop[:, a:b]))
+    # View titles are spaced wider than notes: put their letters back in one row
+    tall = sorted((r for r in rows if r[0] == 0 and r[4] >= 12.5 / k), key=lambda r: (r[2] // 4, r[1]))
+    for a in tall:
+        for b in tall:
+            if a is not b and b[1] > a[1] and abs(a[2] - b[2]) <= 3 and abs(a[4] - b[4]) <= 5 and 0 <= b[1] - a[1] - a[3] < 1.5 * a[4] \
+                    and any(r is a for r in rows) and any(r is b for r in rows):
+                y, y1 = min(a[2], b[2]), max(a[2] + a[4], b[2] + b[4])
+                rows = [r for r in rows if r is not a and r is not b]
+                a = (0, a[1], y, b[1] + b[3] - a[1], y1 - y, ink[y:y1, a[1]:b[1] + b[3]])
+                rows.append(a)
     # Sheet numbers are lettered so large that their letters stand farther apart than words do elsewhere.
     y0, x0 = int(H * .8), int(W * .8)
     corner = ink[y0:, x0:]
@@ -513,5 +553,120 @@ def load(page, ocr="auto", threads=2):
         except Exception as e:
             notes.append(f"OCR could not run ({type(e).__name__}: {e}). Lettering that is only a picture was not read.")
     out = Page(page.number, page.rect.width, page.rect.height, kind, texts, segs, sid, styles, notes, skew=skew, base=base)
+    if share > 0.35 and not scan:
+        out.solid = shaded_pipe(page)
+        if out.solid:
+            notes.append("Pipe on this sheet is drawn as solid coloured bands. It was traced from the picture, and its width was measured.")
     out.doc = keep                          # keeps the levelled picture open
     return out
+
+
+def shaded_pipe(page, dpi=200):
+    """Pipe drawn as solid coloured bands (pictures of a 3D model) -> centrelines with true width.
+
+    Returns [(x0, y0, x1, y1, width, colour name, rgb)] in points. Pale, see-through
+    bands are pipe that belongs to another sheet and are left out.
+    """
+    pix = page.get_pixmap(dpi=dpi, colorspace=pymupdf.csRGB, alpha=False)
+    rgb = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.stride)[:, :pix.width * 3].reshape(pix.height, pix.width, 3)
+    hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
+    k = 72 / dpi
+    dark = 255 - rgb.min(2)
+    strong = (hsv[..., 1] > 115) & (hsv[..., 2] > 60)
+    out = []
+    for name, lo, hi in (("red", 172, 6), ("orange", 9, 24), ("green", 40, 78), ("cyan", 82, 100), ("blue", 102, 124), ("purple", 125, 150)):
+        h = hsv[..., 0]
+        m = (strong & ((h >= lo) & (h <= hi) if lo < hi else (h >= lo) | (h <= hi))).astype(np.uint8) * 255
+        # solid bands only, not lines or lettering in the same colour
+        solid = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+        n, lab, st, _ = cv2.connectedComponentsWithStats(solid, connectivity=8)
+        big = (np.maximum(st[:, 2], st[:, 3]) >= 24) & (st[:, 4] >= 90)
+        big[0] = False
+        if not big.any():
+            continue
+        solid = big[lab].astype(np.uint8) * 255
+        ox, oy = max(0, st[big, 0].min() - 9), max(0, st[big, 1].min() - 9)
+        solid = solid[oy:(st[big, 1] + st[big, 3]).max() + 9, ox:(st[big, 0] + st[big, 2]).max() + 9]
+        H, W = solid.shape
+        m = cv2.morphologyEx(solid, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))       # arrows and centre lines drawn over the pipe
+        for ang in (0, 90, 45, -45):
+            M = cv2.getRotationMatrix2D((W / 2, H / 2), ang, 1.0)
+            c, s = abs(M[0, 0]), abs(M[0, 1])
+            w2, h2 = int(H * s + W * c), int(H * c + W * s)
+            M[0, 2] += w2 / 2 - W / 2
+            M[1, 2] += h2 / 2 - H / 2
+            r = m if ang == 0 else cv2.warpAffine(m, M, (w2, h2), flags=cv2.INTER_NEAREST)
+            inv = cv2.invertAffineTransform(M)
+            done = np.zeros_like(r)
+            for least in (90, 45, 24):                       # long straight pieces first, then what is left between fittings
+                a = cv2.morphologyEx(cv2.subtract(r, done), cv2.MORPH_OPEN, np.ones((1, least), np.uint8))
+                n, lab, st, cen = cv2.connectedComponentsWithStats(a, connectivity=4)
+                for i in range(1, n):
+                    x, y, w, hh, area = st[i]
+                    cols = (lab[y:y + hh, x:x + w] == i).sum(0)
+                    t = float(np.median(cols))
+                    if t < 2.5 or w < 1.6 * t or area < 0.6 * w * t or t > 60:
+                        continue
+                    ys = (lab[y:y + hh, x:x + w] == i) * np.arange(y, y + hh)[:, None]
+                    mid = ys.sum(0) / np.maximum(cols, 1)
+                    good = np.abs(cols - t) <= max(1, 0.2 * t)
+                    if good.sum() < 0.5 * w:
+                        continue
+                    xs = np.arange(x, x + w)[good]
+                    fit = np.polyfit(xs, mid[good], 1) if len(xs) > 8 else (0, np.median(mid[good]))
+                    if abs(fit[0]) > 0.03:
+                        continue
+                    if t < 14:
+                        t = _true_width(dark, inv, xs, fit, t, ox, oy)
+                    q = inv @ np.array([[x, x + w], [fit[0] * x + fit[1] + .5, fit[0] * (x + w) + fit[1] + .5], [1, 1]])
+                    q += np.array([[ox], [oy]])
+                    out.append(tuple(map(float, (*(q[:, 0] * k), *(q[:, 1] * k), t * k))) + (name,))
+                    yy = int(round(np.median(mid[good])))
+                    done[max(0, int(yy - t / 2 - 2)):int(yy + t / 2 + 3), x:x + w] = 255
+    return _tidy(out)
+
+
+def _true_width(dark, inv, xs, fit, t, ox, oy):
+    """Width of a thin band to a fraction of a pixel, outline included."""
+    x = xs[np.linspace(0, len(xs) - 1, min(60, len(xs))).astype(int)].astype(float)
+    off = np.arange(-t / 2 - 5, t / 2 + 5.01, 0.5)
+    X = np.repeat(x[:, None], len(off), 1)
+    Y = (fit[0] * x + fit[1])[:, None] + off
+    P = inv @ np.vstack([X.ravel(), Y.ravel(), np.ones(X.size)])
+    v = cv2.remap(dark, (P[0] + ox).reshape(X.shape).astype(np.float32), (P[1] + oy).reshape(X.shape).astype(np.float32), cv2.INTER_LINEAR).astype(float)
+    mid = np.median(v[:, np.abs(off) <= max(0.5, t / 4)], axis=1)
+    clear = (v[:, :3].max(1) < 20) & (v[:, -3:].max(1) < 20) & (mid > 60)       # white paper on both sides
+    if clear.sum() < 5:
+        return t
+    full = float(np.median(np.minimum(v[clear] / mid[clear, None], 1).sum(1) * 0.5))
+    return max(1.0, full - 2.0)                  # the outline pen (0.72 pt) sits half outside each edge
+
+
+def _tidy(bands):
+    """Join pieces of one pipe across couplings, valves and cleanouts, and drop scraps lying on a longer pipe."""
+    keep = []
+    for b in sorted(bands, key=lambda b: -np.hypot(b[2] - b[0], b[3] - b[1])):
+        x0, y0, x1, y1, t, name = b
+        n = np.hypot(x1 - x0, y1 - y0)
+        merged = scrap = False
+        for i, a in enumerate(keep):
+            if a[5] != name:
+                continue
+            d = np.array([a[2] - a[0], a[3] - a[1]])
+            L = np.hypot(*d)
+            d = d / L
+            s = [(np.array(p) - a[:2]) @ d for p in ((x0, y0), (x1, y1))]
+            o = [abs((p[0] - a[0]) * d[1] - (p[1] - a[1]) * d[0]) for p in ((x0, y0), (x1, y1))]
+            lo, hi = min(s), max(s)
+            if max(o) < 0.35 * a[4] + 0.6 and hi - lo > 0.95 * n and lo < L + 3.5 * a[4] + 6 and hi > -3.5 * a[4] - 6:
+                if abs(t - a[4]) < 0.25 * a[4] + 0.4 or n < 3 * a[4]:
+                    lo, hi = min(0, lo), max(L, hi)
+                    keep[i] = (a[0] + d[0] * lo, a[1] + d[1] * lo, a[0] + d[0] * hi, a[1] + d[1] * hi, a[4], name)
+                    merged = True
+                    break
+            if n < 3 * max(t, a[4]) and np.mean(o) < 0.6 * a[4] and lo > -a[4] and hi < L + a[4]:
+                scrap = True                     # hub of a fitting on this pipe
+                break
+        if not merged and not scrap and n > 2 * t:
+            keep.append(b)
+    return keep

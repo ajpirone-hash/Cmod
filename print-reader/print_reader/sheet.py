@@ -21,9 +21,20 @@ class View:
     x: float
     y: float
     measure: bool = True
+    unread: bool = False    # its fraction was not readable at all
+    proof: bool = False     # the scale note was misread or partly lost: use it only if the drawing proves it
 
 
 def number(page, toc_label=""):
+    n, t = _number(page, toc_label)
+    # '50-P-1.1' in the page's own bookmark label beats lettering: area numbers keep sheets apart
+    m = re.search(r"(?<![\w-])\d{2,3}-?[A-Z]{1,3}-?\d{1,3}(?:\.\d{1,2})?(?![\w.])", toc_label or "")
+    if m and (t is None or t.src == "ocr" or re.sub(r"\W", "", n) in re.sub(r"\W", "", m[0])):
+        return m[0], t
+    return n, t
+
+
+def _number(page, toc_label=""):
     best = None
     for t in page.texts:
         s = re.sub(r"^(SHEET|DWG|DRAWING)( NO\.?| NUMBER)?:?\s*", "", t.t.strip(), flags=re.I)
@@ -82,7 +93,7 @@ def title(page, num, ntext):
 
 def views(page, sheet_title="", num=""):
     """Every scale label with the view title it belongs to."""
-    found = [(t, W.scale_of(t.t)) for t in page.texts if len(t.t) < 90]
+    found = [(t, W.scale_of(t.t) if not W.scale_unread(t.t) else 4.0) for t in page.texts if len(t.t) < 90]
     found = [(t, s) for t, s in found if s is not None]
     # a column of different scales is a printed set of scale bars, not view scales
     drop = set()
@@ -97,13 +108,16 @@ def views(page, sheet_title="", num=""):
             continue
         near = [u for u in page.texts if u is not t and u.h >= 0.95 * t.h and abs(u.ang - t.ang) < 3 and len(u.t) > 4
                 and -0.5 * t.h < t.c[1] - u.c[1] < 60 and u.x0 < t.x1 + 220 and u.x1 > t.x0 - 60
-                and W.scale_of(u.t) is None and not W.sheet_number(u.t)]
+                and W.scale_of(u.t) is None and not W.sheet_number(u.t) and re.search(r"[A-Za-z]{3}", u.t)]
         head = max(near, key=lambda u: (u.h - 0.12 * abs(t.c[1] - u.c[1]) + (4 if TITLE.search(u.t) else 0)), default=None)
         name = W.clean(head.t) if head else ""
         tall.append(head.h if head else 0)
         if not name:
             name = W.clean(re.split(r"SCALE|N\.?T\.?S|\d+(?:/\d+)?\s*\"", t.t, flags=re.I)[0])
+        name = name or sheet_title
         v = View(name[:90], s, t.c[0], t.c[1], not NOT_TO_MEASURE.search(name) and s > 0)
+        v.unread = W.scale_unread(t.t)
+        v.proof = v.unread or W.scale_lost_fraction(t.t)
         in_block = t.x0 > 0.86 * page.w and t.c[1] > 0.7 * page.h
         if in_block and sheet_title:
             v.title = sheet_title[:90]
@@ -111,6 +125,9 @@ def views(page, sheet_title="", num=""):
             v.measure = False                 # a sheet of isometrics or details
         out.append((v, in_block))
     real = [v for v, b in out if not b]
+    corner = [v for v, b in out if b and not v.unread]
+    if len(real) == 1 and real[0].unread and len({v.scale for v in corner}) == 1:       # same note again by the scale bar
+        real[0].scale, real[0].unread, real[0].proof = corner[0].scale, False, True
     uniq = []
     for v in real or [v for v, b in out if b]:
         if not any(abs(v.x - q.x) < 5 and abs(v.y - q.y) < 5 for q in uniq):
@@ -138,6 +155,8 @@ def legends(page, kind=r"\b(LEGEND|SYMBOLS|ABBREVIATIONS)\b"):
         for t in sorted((t for t in page.texts if t.y0 > q.y0 + 0.5 * q.h and t is not q), key=lambda t: t.y0):
             if t.y0 - y1 > 34 or y1 - q.y0 > 0.6 * page.h:
                 break
+            if max(x1, t.x1) - min(x0, t.x0) > 0.3 * page.w:
+                continue                      # the notes in the next column
             if t.x0 < x1 + 60 and t.x1 > x0 - 60 and t.x1 - t.x0 < 0.25 * page.w:
                 x0, x1, y1, rows = min(x0, t.x0), max(x1, t.x1), max(y1, t.y1), rows + 1
         if rows >= 4 and x1 - x0 < 0.35 * page.w:
@@ -159,6 +178,19 @@ def paper_note(page):
     if any(abs(a - x) < 0.6 and abs(b - y) < 0.6 for x, y in FULL_SIZES):
         return ""
     return f"Page is {a:.1f} x {b:.1f} in, not a standard full-size sheet. It may be a reduced print, which would make every length wrong."
+
+
+def _to_witness(i, p, u, n, h):
+    """Length of a dimension line carried on through its arrowheads to the witness lines."""
+    square = (np.abs(u @ u[i]) < 0.05) & (n > 4)
+    rel = p[square, :2] - p[i, :2]
+    d, v, m = u[i], u[square], n[square]
+    cr = d[0] * v[:, 1] - d[1] * v[:, 0]
+    s = (rel[:, 0] * v[:, 1] - rel[:, 1] * v[:, 0]) / cr
+    w = (rel[:, 0] * d[1] - rel[:, 1] * d[0]) / cr
+    s = s[(w > -3) & (w < m + 3)]
+    lo, hi = s[(s < 1) & (s > -1.6 * h)], s[(s > n[i] - 1) & (s < n[i] + 1.6 * h)]
+    return float((hi.min() if len(hi) else n[i]) - (lo.max() if len(lo) else 0))
 
 
 def check_scale(page, view, vs, lines):
@@ -184,7 +216,7 @@ def check_scale(page, view, vs, lines):
         near = (np.abs(u @ d) > 0.99) & (off < 1.9 * t.h) & (n > 8) & (np.abs(along - n / 2) < 0.2 * n + 6)
         if not near.any():
             continue
-        L = n[near]
+        L = np.concatenate([n[near], [_to_witness(i, p, u, n, t.h) for i in np.flatnonzero(near)]])
         r = L / want
         k = int(np.argmin(np.abs(np.log(r))))
         if abs(r[k] - 1) < 0.025:

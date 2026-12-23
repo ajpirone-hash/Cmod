@@ -81,7 +81,7 @@ def main(argv=None):
             if lost:
                 sys.exit(f"Not in this set: {', '.join(sorted(lost))}. Found: {', '.join(s['number'] for s in every)}")
         else:
-            pick = [s for s in every if re.match(r"P[A-Z]?[- ]?\d", s["number"]) or (s["number"].startswith("page ") and s["plumbing"])]
+            pick = [s for s in every if re.match(r"(\d{1,3}-?)?P[A-Z]?[- ]?\d", s["number"]) or (s["number"].startswith("page ") and s["plumbing"])]
             left = [s for s in every if s["number"].startswith("page ") and not s["plumbing"]]
             if left:
                 print("Skipped, no sheet number and nothing about plumbing: " + ", ".join(s["number"] for s in left))

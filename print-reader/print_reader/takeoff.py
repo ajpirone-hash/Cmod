@@ -11,10 +11,11 @@ import pymupdf
 from . import page as P
 from . import sheet as S
 from . import words as W
-from .runs import _arrays, distance, fold_pairs, join, straighten
+from .runs import Line, _arrays, distance, fold_pairs, join, straighten
 
 NOT_PIPE = re.compile(r"TEXT|ANNO|TTLB|TITL|BORDER|HATCH|WALL|DOOR|GLAZ|FURN|GRID|CEIL|3D|SYMB|DIM|NOTE|FIXT|EQ(P|UI)M|VIEWPORT|DETL|LEGN|LEADER", re.I)
 BUILDING = re.compile(r"WALL|DOOR|GLAZ|FURN|GRID|CEIL|HATCH|FIXT|BORDER", re.I)
+SHADE = {"red": (1, 0, 0), "orange": (1, .5, 0), "green": (0, .7, 0), "cyan": (0, .8, .8), "blue": (0, 0, 1), "purple": (.4, 0, .8)}
 OD = {n: o for n, o in zip(["1/2", "3/4", "1", "1-1/4", "1-1/2", "2", "2-1/2", "3", "4", "5", "6", "8", "10", "12"],
                            [.625, .875, 1.125, 1.375, 1.625, 2.2, 2.7, 3.3, 4.4, 5.4, 6.5, 8.6, 10.7, 12.7])}
 PRESSURE = {"Cold water", "Hot water", "Hot water return", "Tempered water", "Filtered water", "Gas"}
@@ -113,6 +114,25 @@ def read(path, index, opts):
     rho = 0.8 if page.kind == "scan" else 0.45
     flat = {k: straighten(v, k, page.texts, rho) for k, v in by_style.items() if not is_bg[k]}
     strip_x, strip_y = _title_strip(page, flat)
+    solid = {}
+    for *xy, w, colour in page.solid:
+        if colour not in solid:
+            solid[colour] = len(page.styles)
+            page.styles.append((f"shaded {colour}", 0, SHADE[colour]))
+            flat[solid[colour]] = []
+        flat[solid[colour]].append(Line(*xy, solid[colour], pair=w))
+    solid = set(solid.values())
+    for v in vs:
+        if v.proof:                           # let the written dimensions say which standard scale it is
+            seen = [l for k in flat if k not in solid for l in flat[k] if l.length > 8] + \
+                   [Line(*map(float, q), k) for k in flat if k in by_style for q in by_style[k] if math.hypot(q[2] - q[0], q[3] - q[1]) > 8]
+            said = v.scale
+            for v.scale in (said, 4.0, 8.0, 16.0, 16 / 3, 2.0, 32.0):
+                if S.check_scale(page, v, vs, seen)[0] == "checks out":
+                    v.unread = False
+                    break
+            else:
+                v.scale = said
 
     def on_drawing(x, y):
         return x < strip_x and y < strip_y and not any(b[0] <= x <= b[2] and b[1] <= y <= b[3] for b in boxes)
@@ -128,9 +148,11 @@ def read(path, index, opts):
         if (g and g["vertical"]) or (len(s) <= 60 and W.size_mentions(s) and re.search(r"\b(UP|DN|DOWN|DROP|RISER|RISE)\b", s, re.I)):
             out["risers"].append({"text": s, "size": g["size"] if g else ", ".join(W.size_mentions(s)), "system": g["system"] if g else None,
                                   "x": t.c[0], "y": t.c[1], "view": v.title if v else "", "src": t.src, "plan": bool(v and v.measure)})
+        elif g and solid and t.src == "ocr" and not g["system"]:
+            unclear.append((t, s))                # among drawn dimensions a lone size is usually a piece of one
         elif g:
             tags.append((t, g))
-        elif W.system_of(t.t, systems):
+        elif W.system_of(t.t, systems) and not (solid and t.src == "ocr" and len(t.t.strip()) < 2):     # a flow arrow reads as V
             labels.append((t, W.system_of(t.t, systems)))
         elif len(s) <= 24 and len(W.size_mentions(s)) >= 1 and not W.item_tag(s) and W.scale_of(s) is None and W.dimension(s) is None:
             unclear.append((t, s))
@@ -153,10 +175,12 @@ def read(path, index, opts):
                 if own > 0.8 * t.h:               # a line that starts at the words is their leader
                     votes[l.style] += 1
                     beside[l.style] += 1
-        starts = _Leaders(page, ())
+        starts = _Leaders(page, (), 7 if solid else 10)
         styles_in_pool = np.array([l.style for l in pool])
+        halves = np.array([l.pair if l.style in solid else 0.0 for l in pool]) / 2
+        banded = np.isin(styles_in_pool, list(solid))
         for t, g in tags:
-            for tip, own in starts.ends(t):
+            for tip, own, way in starts.ends(t):
                 if own in led:
                     led[own] += 1
                 d, along, n, u = distance(pool, *tip)
@@ -164,6 +188,15 @@ def read(path, index, opts):
                 if hit.any():
                     votes[pool[int(np.argmin(np.where(hit, d, 1e9)))].style] += 1
                     break
+                if solid:                         # the leader stops at an oval drawn round the pipe
+                    for step in range(0, 15, 2):
+                        d, along, n, u = distance(pool, *(tip + way * step))
+                        hit = banded & (d - halves < 1.6) & (along > 0) & (along < n)
+                        if hit.any():
+                            break
+                    if hit.any():
+                        votes[pool[int(np.argmin(np.where(hit, d, 1e9)))].style] += 1
+                        break
         for t, _ in labels:                       # '--- G ---'
             d, along, n, u = distance(pool, *t.c)
             hit = (d < 0.4 * t.h + 2.5) & (along > 0) & (along < n) & (n > 4 * t.h) & (_parallel(t, u) | (len(t.t) <= 2))
@@ -204,25 +237,32 @@ def read(path, index, opts):
         out["questions"].append("Could not tell which lines are pipe on this sheet, so nothing was measured. "
                                 "Name the pipe lines in settings.json (see the Linework sheet).")
 
+    for k in solid - chosen:
+        ft = sum(l.length for l in flat[k] if l.length > 9 and on_drawing((l.x0 + l.x1) / 2, (l.y0 + l.y1) / 2) and on_drawing(l.x0, l.y0))
+        f = next((v.scale for v in vs if v.scale and v.measure), None)
+        if measurable and f and ft / 72 * f >= 3:
+            out["questions"].append(f"Solid {page.styles[k][0].split()[-1]} pipe or shapes ({ft / 72 * f:.0f} ft) have no tag that could be read, so they are "
+                                    "not in the lengths. If this is pipe, add its line name to pipe_lines in settings.json.")
+
     # ---- runs
     lines, doubles, unseen = [], set(), 0.0
     for k in chosen:
         ls = []
         for l in flat[k]:
             mx, my = (l.x0 + l.x1) / 2, (l.y0 + l.y1) / 2
-            if l.length < 3 or l.length > 0.8 * max(page.w, page.h) or not on_drawing(mx, my):
+            if l.length < 3 or (l.length > 0.8 * max(page.w, page.h) and k not in solid) or not on_drawing(mx, my):
                 continue
             if any(t.x0 - .9 * t.h < min(l.x0, l.x1) and max(l.x0, l.x1) < t.x1 + .9 * t.h and
                    t.y0 - .9 * t.h < min(l.y0, l.y1) and max(l.y0, l.y1) < t.y1 + .9 * t.h for t in page.texts
                    if abs(t.c[0] - mx) < 150 and abs(t.c[1] - my) < 150):
                 continue                      # letters, underlines and tag boxes
-            if not _visible(gray, dpi, l):
+            if k not in solid and not _visible(gray, dpi, l):
                 unseen += l.length            # clipped or covered in the PDF: you would not see it either
                 continue
             ls.append(l)
         v = max((v for v in vs if v.scale), key=lambda v: 1 / v.scale, default=None)
         max_sep = (13 / 12 / v.scale * 72) if v else 14
-        ls, dbl = fold_pairs(ls, min(max_sep, 40))
+        ls, dbl = (ls, False) if k in solid else fold_pairs(ls, min(max_sep, 40))
         if dbl:
             doubles.add(k)
         lines += ls
@@ -237,12 +277,12 @@ def read(path, index, opts):
             alll.append(l)
             owner.append(ri)
     owner = np.array(owner, int)
-    leaders = _Leaders(page, chosen)
+    leaders = _Leaders(page, chosen, 7 if solid else 10)
     found = {}
     missed = []
     if alll:
         for t, g in tags:
-            ri, how = _attach(t, g, alll, owner, runs, leaders)
+            ri, how = _attach(t, g, alll, owner, runs, leaders, (2, 4, 6, 8, 10, 12, 14) if solid else (3, 6, 9), bool(solid))
             if ri is None:
                 missed.append((t, how))
             else:
@@ -252,6 +292,9 @@ def read(path, index, opts):
             ok = (d < 0.45 * t.h + np.array([l.pair for l in alll]) / 2) & (along > -t.h) & (along < n + t.h) & (_parallel(t, u) | (len(t.t) <= 2))
             if ok.any():
                 r = runs[owner[int(np.argmin(np.where(ok, d, 1e9)))]]
+                by_layer = layer_system(page.styles[r.style][0], systems)
+                if t.src == "ocr" and len(t.t.strip()) <= 2 and by_layer and by_layer != s:
+                    continue                      # an arrowhead read as a V does not outvote the layer name
                 if r.system and r.system != s:
                     r.notes.append(f"Two system labels: {r.system} and {s}")
                     r.system_src = "conflict"
@@ -294,6 +337,8 @@ def read(path, index, opts):
         if given:
             r.system, r.system_src = given, "settings"
         elif not r.system and r.system_src != "conflict":
+            if re.search(r"(?<![A-Z])(EXST|EXIST(ING)?|DEMO)(?![A-Z])", page.styles[r.style][0], re.I):
+                r.notes.append("Existing (layer name)")
             s = layer_system(page.styles[r.style][0], systems)
             if s:
                 r.system, r.system_src = s, "layer name"
@@ -304,8 +349,18 @@ def read(path, index, opts):
                 if not r.system:
                     r.system, r.system_src = next(iter(have)), "joined to labeled pipe"
 
+    # on a colored model picture one color is one system, when every tag on that color agrees
+    for k in solid & chosen:
+        mine = [r for r in runs if r.style == k]
+        wide = lambda r: max(r.lines, key=lambda l: l.length).pair
+        for r in [r for r in mine if not r.system and r.system_src != "conflict"]:
+            # gravity and pumped waste share a color, so the width must match a tagged pipe too
+            like = {q.system for q in mine if q.system_src == "tag" and abs(math.log(wide(r) / wide(q))) < 0.2}
+            if len(like) == 1:
+                r.system, r.system_src = like.pop(), "same color and width as tagged pipe"
+
     dropped, kept, loose = 0.0, [], set()
-    sure = {k for k in chosen if k in named or line_name(page.styles[k]) in force
+    sure = {k for k in chosen if k in named or k in solid and votes[k] or line_name(page.styles[k]) in force
             or (votes[k] >= 5 and len(page.styles[k][2]) == 3 and max(page.styles[k][2]) - min(page.styles[k][2]) > 0.3)}
     for rs in nets.values():
         if not any(r.size or r.system or r.notes or r.style in sure for r in rs):
@@ -322,10 +377,20 @@ def read(path, index, opts):
     checks = {}
     # dimension lines can be any line on the sheet
     dimlines = [l for k in flat if k not in chosen for l in flat[k] if l.length > 8]
+    if solid:                                 # a row of dimensions end to end was merged into one line: use the strokes too
+        dimlines += [Line(*map(float, q), k) for k in flat if k in by_style and k not in chosen for q in by_style[k]
+                     if math.hypot(q[2] - q[0], q[3] - q[1]) > 8]
     for v in vs:
         status, detail = ("not to scale", "") if v.scale == 0 else S.check_scale(page, v, vs, dimlines) if v.scale else ("no scale", "")
         checks[id(v)] = [status, detail]
-    widths = {}
+    widths, owners = {}, []
+    # what each tagged size measures on this sheet; the only safe yardstick for small pipe
+    yard = {}
+    for r, _ in kept:
+        big = max(r.lines, key=lambda l: l.length)
+        if r.size and r.style in solid:
+            yard.setdefault(r.size, []).append(big.pair)
+    yard = {z: float(np.median(w)) for z, w in yard.items()}
     for n, (r, near) in enumerate(kept, 1):
         x, y = r.mid
         v = S.view_for(vs, x, y)
@@ -335,6 +400,10 @@ def read(path, index, opts):
         if scale and pairs:
             wide = float(np.median(pairs)) / 72 * scale * 12
             drawn = min(OD, key=lambda k: abs(math.log(OD[k] / wide)))
+            if r.style in solid:
+                like = [z for z, y in yard.items() if abs(math.log(np.median(pairs) / y)) < 0.09]
+                if not r.size:
+                    drawn = like[0] if len(like) == 1 else drawn if wide > 3.2 else None
             if r.size in OD:
                 widths.setdefault(id(v), []).append(wide / OD[r.size])
                 if abs(math.log(wide / OD[r.size])) > 0.35:
@@ -343,20 +412,35 @@ def read(path, index, opts):
             r.notes.append("Joined to pipe tagged " + ", ".join(f'{s}"' for s in near))
         if v and not v.measure and v.scale is not None:
             continue
+        owners.append((id(v), len(out["runs"])))
         out["runs"].append({
             "id": f"{out['number']}-{n}", "confirmed": id(r) not in loose, "system": r.system, "system_src": r.system_src, "size": r.size, "size_src": r.size_src,
             "feet": round(r.length / 72 * scale, 1) if scale else None, "view": v.title if v else "", "line": line_name(page.styles[r.style]),
-            "dash": max(r.lines, key=lambda l: l.length).dash, "drawn": drawn, "notes": "; ".join(dict.fromkeys(r.notes)),
+            "dash": max(r.lines, key=lambda l: l.length).dash, "drawn": drawn, "joined": near[0] if len(near) == 1 else None, "notes": "; ".join(dict.fromkeys(r.notes)),
             "segs": [[round(c, 1) for c in (l.x0, l.y0, l.x1, l.y1)] for l in r.lines]})
     for v in vs:
         w = widths.get(id(v), [])
         c = checks[id(v)]
-        if len(w) >= 4 and c[0] in ("could not check", "weak check"):
+        if len(w) >= (3 if solid else 4) and c[0] in ("could not check", "weak check"):
             med = float(np.median(w))
             if 0.82 < med < 1.18:
                 c[:] = ["checks out", f"pipe drawn to width matches {len(w)} size tags"]
             elif med < 0.7 or med > 1.4:
                 c[:] = ["MISMATCH", f"pipe is drawn {med:.2f} times the width its {len(w)} size tags call for"]
+        mine = [out["runs"][i] for q, i in owners if q == id(v)]
+        if v.proof and (v.unread or c[0] not in ("checks out", "weak check")):
+            for r in mine:
+                r["feet"] = r["drawn"] = None
+            if mine:
+                out["questions"].append(f"The scale note for \"{v.title}\" could not be read for certain{'' if v.unread else f' (probably {W.scale_name(v.scale)})'} and nothing on the "
+                                        "drawing proves it, so its pipe has no lengths. Put the scale in settings.json.")
+            v.scale = None
+        if c[0] == "checks out":
+            for r in mine:
+                if "Tag says" in r["notes"]:              # the drawing contradicts itself or the tag was misread
+                    r["notes"] = r["notes"].replace("Tag says", "Tag not used: it says")
+                    r["size"], r["size_src"] = None, "conflict"
+                r["proven"] = True
         out["views"].append({"title": v.title, "scale": W.scale_name(v.scale), "check": c[0], "detail": c[1], "measure": bool(v.measure and v.scale)})
         if c[0] == "MISMATCH":
             out["questions"].append(f"Scale problem in \"{v.title}\": {c[1]} Do not use these lengths until it is settled.")
@@ -420,7 +504,8 @@ def _visible(gray, dpi, l):
 class _Leaders:
     """Thin lines that run from a tag to the pipe it names."""
 
-    def __init__(self, page, chosen):
+    def __init__(self, page, chosen, least=10):
+        self.least = least
         self.join = 2.5 if page.kind == "scan" else 0.8      # how far apart two legs may end and still meet
         # walls, doors and other background drawings never point a tag at a pipe
         back = [i for i, q in enumerate(page.styles) if "|" in q[0] or BUILDING.search(q[0])]
@@ -440,7 +525,8 @@ class _Leaders:
 
     def ends(self, t):
         for legs in self._walk(t):
-            yield self.b[legs[-1]], int(self.k[legs[0]])
+            p, q = self.a[legs[-1]], self.b[legs[-1]]
+            yield q, int(self.k[legs[0]]), (q - p) / max(1e-6, np.hypot(*(q - p)))
 
     def _walk(self, t):
         if not len(self.a):
@@ -459,7 +545,10 @@ class _Leaders:
             side = (end > -0.35 * t.h) & (end < 0.9 * t.h) & (np.abs(off) < 0.75 * t.h) & (val * sgn > 0.2)
             # or straight up or down from the middle of the words
             stem = (np.abs(al) < 0.35 * run + 1) & (off * sgn > 0.3 * t.h) & (off * sgn < 1.3 * t.h) & (voff * sgn > 0.9)
-            for i in np.flatnonzero(side | stem)[:6]:
+            first = np.flatnonzero(side | stem)
+            if self.least < 10:                   # drawn lettering underneath is full of short strokes: longest first
+                first = first[np.argsort(-n[first], kind="stable")]
+            for i in first[:6]:
                 p, q = self.a[i], self.b[i]
                 legs, start_at, total = [i], self.a[i], n[i]
                 for _ in range(3):
@@ -473,15 +562,15 @@ class _Leaders:
                     total += n[j]
                     if np.hypot(*(q - start_at)) < 1:
                         break
-                if len(legs) > 1 and np.hypot(*(q - start_at)) < 1 or total < (0.4 * t.h if stem[i] else max(1.2 * t.h, 10)):
+                if len(legs) > 1 and np.hypot(*(q - start_at)) < 1 or total < (0.4 * t.h if stem[i] else max(1.2 * t.h, 10) if self.least >= 10 else self.least):
                     continue                      # a closed shape is an arrowhead or symbol, not a leader
                 gx = max(t.x0 - q[0], 0, q[0] - t.x1)
                 gy = max(t.y0 - q[1], 0, q[1] - t.y1)
-                if math.hypot(gx, gy) > 0.8 * t.h or stem[i]:    # one that stays at the words points at nothing
+                if math.hypot(gx, gy) > (0.8 if self.least >= 10 else 0.45) * t.h or stem[i]:    # one that stays at the words points at nothing
                     yield legs
 
 
-def _attach(t, g, lines, owner, runs, leaders):
+def _attach(t, g, lines, owner, runs, leaders, reach=(3, 6, 9), banded=False):
     d, along, n, u = distance(lines, *t.c)
     half = np.array([l.pair for l in lines]) / 2
     within = (along > -0.3 * t.h) & (along < n + 0.3 * t.h)
@@ -508,13 +597,15 @@ def _attach(t, g, lines, owner, runs, leaders):
             best = pick(dq, 3.2, "leader")
         elif best is None:                   # arrowheads stop the line a little short of the pipe
             v = (q - p) / max(1e-6, np.hypot(*(q - p)))
-            for step in (3, 6, 9):
+            for step in reach:
                 e, al, nn, _ = distance(lines, *(q + v * step))
                 e = np.where((al > -1) & (al < nn + 1), np.maximum(e - half, 0), 1e9)
                 if e.min() <= 1.6:
                     best = pick(e, 1.6, "leader")
                     break
     gap = np.where(within, np.maximum(_bbox_gap(t, d, u) - half, 0), 1e9)
+    if banded:                                # words that merely end near a pipe crossing their row say nothing about it
+        gap = np.where(_parallel(t, u), gap, 1e9)
     beside = pick(gap, 0.9 * t.h, "tag beside line")
     if best and best[0] is not None:
         # a tag hugging one pipe while a leader touches another: not clear enough to use
@@ -551,6 +642,13 @@ def _ask(out, missed, unclear, unseen, dropped, page):
         q.append(f"{len(missed)} size tags could not be tied to one pipe: " + ", ".join(sorted({W.clean(t.t) for t, _ in missed})[:15]))
     if unclear and runs:
         q.append("Labels that name more than one thing, or could not be read: " + "; ".join(sorted({s for _, s in unclear})[:15]))
+    for t in page.texts:
+        ft = W.written_length(t.t)
+        if ft and len(t.t) < 40:
+            above = [u for u in page.texts if u is not t and 0 < t.c[1] - u.c[1] < 4.5 * t.h and abs(u.x0 - t.x0) < 6 * t.h and W.size_mentions(u.t)]
+            q.append(f"The drawing itself gives a length: {W.clean(max(above, key=lambda u: u.c[1]).t).strip('- ') if above else ''} {ft:,.0f} LF. Check the measured feet against it.")
+    if re.search(r"\bOVERALL\b", out["title"], re.I) and runs:
+        q.append("This is an overall plan. The larger-scale plans show some of the same pipe again. Count it once.")
     plan = [r for r in out["risers"] if r["plan"]]
     if plan:
         q.append(f"{len(plan)} up/down callouts found. Vertical pipe is not in the lengths; heights are needed (see Risers).")
