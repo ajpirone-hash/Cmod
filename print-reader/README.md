@@ -1,0 +1,54 @@
+# Print reader
+
+Turns a PDF set of prints into something Claude (or you) can do a takeoff from. PDF only. No CAD or Revit files needed.
+Your PDF is never changed; everything is written to a new folder.
+
+## Run it
+
+In a Claude Code session on this repo, attach the PDF and say "run the print reader on this". Or by hand:
+
+    cd print-reader
+    sudo apt-get install tesseract-ocr      # reads lettering that is only a picture
+    pip install -r requirements.txt
+    python3 -m print_reader "Job Plans.pdf"
+
+By default it reads the P sheets in detail. `--sheets P-101,P-102` picks sheets, `--all` reads every sheet, `-o FOLDER` sets the output folder.
+
+## What you get
+
+| File | What it is |
+|---|---|
+| `START_HERE.md` | Short summary and the list of questions. Give this to Claude first. |
+| `takeoff.xlsx` | Pipe by system and size, counts, up/down callouts, schedules, questions |
+| `marked-up.pdf` | A copy of the prints with everything it counted highlighted, one layer per system. **Dashed means no size was found.** |
+| `tiles/` | Zoomed-in pictures of each sheet, small enough for Claude to read clearly |
+| `settings.json` | Where you put corrections |
+
+## What to trust
+
+- **Check `marked-up.pdf` before using any number.** If pipe is not highlighted, it is not in the footage.
+- Sizes come only from a tag or leader on the pipe. Anything unclear says "not labeled". It never guesses, so expect a lot of these.
+- Lengths are flat pipe on plans only. No risers, drops, fittings or waste.
+- "Checks out" beside a scale means written dimensions, or the drawn width of the pipe, agree with it. Otherwise check one known distance yourself.
+- Isometrics, risers and details are not measured. Enlarged plans are, and usually repeat pipe that is on the main plan. Count it once.
+- Counts are tags, not fixtures. Some sets put two tags on one fixture. Do not add those together.
+- **Scans are weak.** On a busy scanned sheet it misses most sizes and can get some wrong. Scan footage is listed separately. Ask for the PDF made straight from the design software.
+- Results have not yet been compared with a finished takeoff on a real job.
+
+## Fixing what it got wrong
+
+Edit `settings.json` in the output folder, then run again with `--settings that-folder/settings.json`.
+
+| Setting | Example | Use |
+|---|---|---|
+| `scales` | `{"P-101": "1/8\" = 1'-0\""}` | Scale missing or wrong |
+| `pipe_lines` / `ignore_lines` | names from the Linework tab | It missed a pipe line type, or took something else for pipe |
+| `line_systems` | `{"no layer \| 1.2 pt \| #00ff00": "Sanitary waste"}` | Line type or color shows the system |
+| `systems` | `{"Medical air": ["MA"]}` | Abbreviations it does not know |
+| `symbols` | `{"floor drain": {"tile": "P-101_r1c2.png", "box": [410, 220, 470, 280]}}` | Count every copy of a symbol. `box` is left, top, right, bottom in pixels on that tile |
+
+## Tests
+
+    python3 -m pytest tests
+
+These draw small prints with known lengths, sizes and counts, then check the reader gets them right: linework, sideways sheets, crooked scans and wrong scales.
