@@ -1,2 +1,3 @@
 node_modules/
 agent-progress/.claude-plugin/types/
+.venv/
